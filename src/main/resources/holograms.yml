@@ -1,0 +1,58 @@
+# HologramSelector - hologramas interativos com Display + Interaction
+# Tipos: item | block
+# Animacoes: none, float, float2, float3, spin, pulse, sway, bounce, orbit, wiggle
+# float  = flutuacao com inclinacao suave
+# float2 = flutuacao girando sobre si (eixo Y)
+# float3 = flutuacao girando ao contrario com variacoes
+# display-offset: ajuste fino de posicao (pivot centralizado automaticamente); use Y para altura extra
+# interpolation.duration: 3+ recomendado para animacao suave (cliente faz lerp entre frames)
+# Comandos: use %player% ou <player> para o nome do jogador
+#           prefixe com [console] ou ! para executar como console
+#           separe multiplos comandos com ;
+
+holograms:
+  survival:
+    type: item
+    material: GRASS_BLOCK
+    location: world,0,100,5,0,0
+    display-rotation:
+      yaw: 0
+      pitch: 0
+    display-offset: 0,0.25,0
+    interpolation:
+      delay: 0
+      duration: 3
+    teleport-duration: 2
+    display-scale: 1.2,1.2,1.2
+    interaction:
+      scale: 1.4,1.4
+      offset: 0,0.2,0
+    animation: float
+    animation-speed: 1.0
+    commands:
+      left:
+        - "say %player% clicou com o botao esquerdo!"
+      right:
+        - "queue survival"
+
+  semi-anarquia:
+    type: block
+    material: TNT
+    location: world,3,100,5,0,0
+    display-rotation:
+      yaw: 0
+      pitch: 0
+    display-offset: 0,0.25,0
+    interpolation:
+      delay: 0
+      duration: 3
+    teleport-duration: 2
+    display-scale: 1,1,1
+    interaction:
+      scale: 1.2,1.2
+      offset: 0,0,0
+    animation: float2
+    animation-speed: 0.8
+    commands:
+      right:
+        - "queue anarquia"

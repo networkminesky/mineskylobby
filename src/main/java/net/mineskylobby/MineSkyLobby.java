@@ -2,6 +2,7 @@ package net.mineskylobby;
 
 import net.mineskylobby.commands.MineSkyLobbyCommand;
 import net.mineskylobby.events.MiscEvents;
+import net.mineskylobby.hologram.HologramSelector;
 import net.mineskylobby.hook.MineSkyLobbyExpansion;
 import net.mineskylobby.selector.ServerSelector;
 import org.bukkit.Bukkit;
@@ -15,6 +16,7 @@ public final class MineSkyLobby extends JavaPlugin {
     private static MineSkyLobby instance;
     private MiscEvents miscEvents;
     private ServerSelector serverSelector;
+    private HologramSelector hologramSelector;
     private volatile Location spawnLocation;
     private MineSkyLobbyExpansion papiExpansion;
 
@@ -37,6 +39,9 @@ public final class MineSkyLobby extends JavaPlugin {
         getServer().getPluginManager().registerEvents(serverSelector, this);
         getServer().getMessenger().registerIncomingPluginChannel(this, "minesky:network", serverSelector);
         serverSelector.startCountTask();
+
+        hologramSelector = new HologramSelector(this);
+        getServer().getPluginManager().registerEvents(hologramSelector, this);
 
         if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
             papiExpansion = new MineSkyLobbyExpansion(this, serverSelector);
@@ -63,6 +68,13 @@ public final class MineSkyLobby extends JavaPlugin {
         if (serverSelector != null) {
             serverSelector.reload();
         }
+        if (hologramSelector != null) {
+            hologramSelector.reload();
+        }
+    }
+
+    public HologramSelector getHologramSelector() {
+        return hologramSelector;
     }
 
     public void reloadSpawn() {
@@ -119,6 +131,10 @@ public final class MineSkyLobby extends JavaPlugin {
         if (serverSelector != null) {
             serverSelector.stopCountTask();
             getServer().getMessenger().unregisterIncomingPluginChannel(this, "minesky:network", serverSelector);
+        }
+        if (hologramSelector != null) {
+            hologramSelector.shutdown();
+            hologramSelector = null;
         }
 
         if (papiExpansion != null) {

@@ -1,0 +1,409 @@
+package net.mineskylobby.hologram;
+
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import me.clip.placeholderapi.PlaceholderAPI;
+import net.mineskylobby.MineSkyLobby;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.World;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Interaction;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.player.PlayerInteractAtEntityEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.persistence.PersistentDataType;
+import org.joml.Vector3f;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+public class HologramSelector implements Listener {
+
+    private static final double PURGE_RADIUS = 10.0;
+    private static final long HEALTH_CHECK_INTERVAL = 100L;
+
+    private final MineSkyLobby plugin;
+    private final NamespacedKey hologramIdKey;
+    private final Map<String, ActiveHologram> activeHolograms = new ConcurrentHashMap<>();
+    private final Map<String, HologramDefinition> definitions = new ConcurrentHashMap<>();
+    private final Set<String> respawnLocks = ConcurrentHashMap.newKeySet();
+
+    private File hologramFile;
+    private FileConfiguration hologramConfig;
+    private ScheduledTask healthTask;
+
+    public HologramSelector(MineSkyLobby plugin) {
+        this.plugin = plugin;
+        this.hologramIdKey = new NamespacedKey(plugin, "hologram_selector_id");
+        loadFile();
+        loadDefinitions();
+        bootstrapHolograms();
+        startHealthTask();
+    }
+
+    public Collection<String> getHologramIds() {
+        return Collections.unmodifiableSet(definitions.keySet());
+    }
+
+    public HologramDefinition getDefinition(String id) {
+        return definitions.get(id.toLowerCase(Locale.ROOT));
+    }
+
+    public void reload() {
+        stopHealthTask();
+        shutdown();
+        loadFile();
+        loadDefinitions();
+        bootstrapHolograms();
+        startHealthTask();
+    }
+
+    public void shutdown() {
+        stopHealthTask();
+        for (HologramDefinition def : new ArrayList<>(definitions.values())) {
+            destroyAtRegion(def);
+        }
+        activeHolograms.clear();
+    }
+
+    public void save() {
+        if (hologramConfig == null || hologramFile == null) {
+            return;
+        }
+        try {
+            hologramConfig.save(hologramFile);
+        } catch (IOException ex) {
+            plugin.getLogger().severe("Nao foi possivel salvar holograms.yml: " + ex.getMessage());
+        }
+    }
+
+    public boolean createHologram(String id, HologramDefinition.DisplayType type, Material material, Location location) {
+        String key = normalizeId(id);
+        if (definitions.containsKey(key)) {
+            return false;
+        }
+
+        Location loc = location.clone();
+        HologramDefinition def = new HologramDefinition(
+                key,
+                type,
+                material,
+                loc,
+                loc.getYaw(),
+                loc.getPitch(),
+                new Vector3f(1f, 1f, 1f),
+                HologramDefinition.defaultDisplayOffset(type),
+                1f,
+                1f,
+                new Vector3f(),
+                HologramAnimation.FLOAT,
+                1f,
+                0,
+                3,
+                2,
+                List.of(),
+                List.of()
+        );
+
+        definitions.put(key, def);
+        def.writeToConfig(hologramConfig);
+        save();
+        respawnAtomic(def);
+        return true;
+    }
+
+    public boolean deleteHologram(String id) {
+        String key = normalizeId(id);
+        HologramDefinition def = definitions.remove(key);
+        if (def == null) {
+            return false;
+        }
+
+        activeHolograms.remove(key);
+        purgeAtRegion(def);
+        hologramConfig.set("holograms." + key, null);
+        save();
+        return true;
+    }
+
+    public boolean updateDefinition(HologramDefinition updated) {
+        String key = normalizeId(updated.id());
+        if (!definitions.containsKey(key)) {
+            return false;
+        }
+
+        definitions.put(key, updated);
+        updated.writeToConfig(hologramConfig);
+        save();
+        respawnAtomic(updated);
+        return true;
+    }
+
+    private void loadFile() {
+        hologramFile = new File(plugin.getDataFolder(), "holograms.yml");
+        if (!hologramFile.exists()) {
+            plugin.saveResource("holograms.yml", false);
+        }
+        hologramConfig = YamlConfiguration.loadConfiguration(hologramFile);
+    }
+
+    private void loadDefinitions() {
+        definitions.clear();
+        ConfigurationSection root = hologramConfig.getConfigurationSection("holograms");
+        if (root == null) {
+            return;
+        }
+
+        for (String id : root.getKeys(false)) {
+            ConfigurationSection section = root.getConfigurationSection(id);
+            if (section == null) {
+                continue;
+            }
+            HologramDefinition def = HologramDefinition.fromConfig(id.toLowerCase(Locale.ROOT), section);
+            if (def.location() == null || def.location().getWorld() == null) {
+                plugin.getLogger().warning("Holograma '" + id + "' ignorado: localizacao invalida.");
+                continue;
+            }
+            definitions.put(def.id(), def);
+        }
+    }
+
+    private void bootstrapHolograms() {
+        for (HologramDefinition def : definitions.values()) {
+            respawnAtomic(def);
+        }
+    }
+
+    private void startHealthTask() {
+        stopHealthTask();
+        healthTask = Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, task -> {
+            for (HologramDefinition def : definitions.values()) {
+                ActiveHologram active = activeHolograms.get(def.id());
+                if (active == null || !active.isHealthy()) {
+                    activeHolograms.remove(def.id());
+                    respawnAtomic(def);
+                }
+            }
+        }, HEALTH_CHECK_INTERVAL, HEALTH_CHECK_INTERVAL);
+    }
+
+    private void stopHealthTask() {
+        if (healthTask != null) {
+            healthTask.cancel();
+            healthTask = null;
+        }
+    }
+
+    /**
+     * Purge + spawn em uma unica task regional para evitar duplicatas por race condition.
+     */
+    private void respawnAtomic(HologramDefinition def) {
+        Location loc = def.location();
+        if (loc == null || loc.getWorld() == null) {
+            return;
+        }
+
+        if (!respawnLocks.add(def.id())) {
+            return;
+        }
+
+        Bukkit.getRegionScheduler().run(plugin, loc, task -> {
+            try {
+                ActiveHologram existing = activeHolograms.remove(def.id());
+                if (existing != null) {
+                    existing.destroy();
+                }
+                purgeOrphans(def.id(), loc);
+
+                ActiveHologram active = new ActiveHologram(plugin, hologramIdKey, def);
+                active.spawn();
+                if (active.isHealthy()) {
+                    activeHolograms.put(def.id(), active);
+                } else {
+                    active.destroy();
+                    plugin.getLogger().warning("Falha ao criar holograma '" + def.id() + "'.");
+                }
+            } finally {
+                respawnLocks.remove(def.id());
+            }
+        });
+    }
+
+    private void destroyAtRegion(HologramDefinition def) {
+        Location loc = def.location();
+        if (loc == null || loc.getWorld() == null) {
+            return;
+        }
+
+        ActiveHologram active = activeHolograms.remove(def.id());
+        Bukkit.getRegionScheduler().run(plugin, loc, task -> {
+            if (active != null) {
+                active.destroy();
+            }
+            purgeOrphans(def.id(), loc);
+        });
+    }
+
+    private void purgeAtRegion(HologramDefinition def) {
+        Location loc = def.location();
+        if (loc == null || loc.getWorld() == null) {
+            return;
+        }
+
+        Bukkit.getRegionScheduler().run(plugin, loc, task -> purgeOrphans(def.id(), loc));
+    }
+
+    private void purgeOrphans(String id, Location center) {
+        World world = center.getWorld();
+        if (world == null) {
+            return;
+        }
+
+        for (Entity entity : world.getNearbyEntities(center, PURGE_RADIUS, PURGE_RADIUS, PURGE_RADIUS)) {
+            if (!(entity instanceof Display) && !(entity instanceof Interaction)) {
+                continue;
+            }
+            String stored = entity.getPersistentDataContainer().get(hologramIdKey, PersistentDataType.STRING);
+            if (id.equals(stored)) {
+                entity.remove();
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onInteractAtEntity(PlayerInteractAtEntityEvent event) {
+        if (!(event.getRightClicked() instanceof Interaction interaction)) {
+            return;
+        }
+
+        HologramDefinition def = resolveDefinition(interaction);
+        if (def == null) {
+            return;
+        }
+
+        event.setCancelled(true);
+        executeCommands(event.getPlayer(), def.rightClickCommands());
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onInteractEntity(PlayerInteractEntityEvent event) {
+        if (!(event.getRightClicked() instanceof Interaction interaction)) {
+            return;
+        }
+
+        HologramDefinition def = resolveDefinition(interaction);
+        if (def == null) {
+            return;
+        }
+
+        event.setCancelled(true);
+        executeCommands(event.getPlayer(), def.rightClickCommands());
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onLeftClick(EntityDamageByEntityEvent event) {
+        if (!(event.getDamager() instanceof Player player)) {
+            return;
+        }
+        if (!(event.getEntity() instanceof Interaction)) {
+            return;
+        }
+
+        HologramDefinition def = resolveDefinition(event.getEntity());
+        if (def == null) {
+            return;
+        }
+
+        event.setCancelled(true);
+        executeCommands(player, def.leftClickCommands());
+    }
+
+    private HologramDefinition resolveDefinition(Entity entity) {
+        String id = entity.getPersistentDataContainer().get(hologramIdKey, PersistentDataType.STRING);
+        if (id == null) {
+            return null;
+        }
+        return definitions.get(id.toLowerCase(Locale.ROOT));
+    }
+
+    private void executeCommands(Player player, List<String> commands) {
+        if (commands == null || commands.isEmpty()) {
+            return;
+        }
+
+        for (String raw : commands) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+
+            String cmd = raw.trim();
+            boolean asConsole = cmd.startsWith("[console]");
+            if (asConsole) {
+                cmd = cmd.substring("[console]".length()).trim();
+            } else if (cmd.startsWith("!")) {
+                cmd = cmd.substring(1).trim();
+                asConsole = true;
+            }
+
+            cmd = cmd.replace("%player%", player.getName())
+                    .replace("<player>", player.getName());
+
+            if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+                cmd = PlaceholderAPI.setPlaceholders(player, cmd);
+            }
+
+            if (asConsole) {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
+            } else {
+                player.performCommand(cmd);
+            }
+        }
+    }
+
+    private static String normalizeId(String id) {
+        return id.trim().toLowerCase(Locale.ROOT);
+    }
+
+    public static List<String> parseCommandList(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        if (raw.contains(";")) {
+            String[] parts = raw.split(";");
+            List<String> list = new ArrayList<>(parts.length);
+            for (String part : parts) {
+                if (!part.isBlank()) {
+                    list.add(part.trim());
+                }
+            }
+            return list;
+        }
+        return List.of(raw.trim());
+    }
+
+    public static List<String> animationSuggestions() {
+        List<String> names = new ArrayList<>(HologramAnimation.values().length);
+        for (HologramAnimation anim : HologramAnimation.values()) {
+            names.add(anim.name().toLowerCase(Locale.ROOT));
+        }
+        return names;
+    }
+}

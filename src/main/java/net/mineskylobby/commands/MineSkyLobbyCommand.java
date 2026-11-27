@@ -20,9 +20,11 @@ public class MineSkyLobbyCommand implements CommandExecutor, TabCompleter {
 
     private final MineSkyLobby plugin;
     private final MiniMessage miniMessage = MiniMessage.miniMessage();
+    private final HologramCommand hologramCommand;
 
     public MineSkyLobbyCommand(MineSkyLobby plugin) {
         this.plugin = plugin;
+        this.hologramCommand = new HologramCommand(plugin);
     }
 
     @Override
@@ -81,28 +83,43 @@ public class MineSkyLobbyCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        sender.sendMessage(miniMessage.deserialize("<yellow>Uso correto: /" + label + " <spawn|setar|reload></yellow>"));
+        if (args.length >= 1 && args[0].equalsIgnoreCase("hologram")) {
+            return hologramCommand.handle(sender, label, args);
+        }
+
+        sender.sendMessage(miniMessage.deserialize("<yellow>Uso correto: /" + label + " <spawn|setar|reload|hologram ...></yellow>"));
         return true;
     }
 
     @Override
     public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command, @NotNull String alias, @NotNull String[] args) {
-        if (args.length != 1) {
+        if (!sender.hasPermission("mineskylobby.admin")) {
+            if (args.length == 1 && (sender.hasPermission("mineskylobby.spawn"))) {
+                String prefix = args[0].toLowerCase(Locale.ROOT);
+                if ("spawn".startsWith(prefix)) {
+                    return List.of("spawn");
+                }
+            }
             return Collections.emptyList();
         }
 
-        List<String> suggestions = new ArrayList<>();
-        String prefix = args[0].toLowerCase(Locale.ROOT);
-
-        if (sender.hasPermission("mineskylobby.spawn") || sender.hasPermission("mineskylobby.admin")) {
-            if ("spawn".startsWith(prefix)) suggestions.add("spawn");
-        }
-        if (sender.hasPermission("mineskylobby.admin")) {
+        if (args.length == 1) {
+            List<String> suggestions = new ArrayList<>();
+            String prefix = args[0].toLowerCase(Locale.ROOT);
+            if (sender.hasPermission("mineskylobby.spawn") || sender.hasPermission("mineskylobby.admin")) {
+                if ("spawn".startsWith(prefix)) suggestions.add("spawn");
+            }
             if ("setar".startsWith(prefix)) suggestions.add("setar");
             if ("setspawn".startsWith(prefix)) suggestions.add("setspawn");
             if ("reload".startsWith(prefix)) suggestions.add("reload");
+            if ("hologram".startsWith(prefix)) suggestions.add("hologram");
+            return suggestions;
         }
 
-        return suggestions;
+        if (args.length >= 2 && args[0].equalsIgnoreCase("hologram")) {
+            return hologramCommand.tabComplete(sender, alias, args);
+        }
+
+        return Collections.emptyList();
     }
 }

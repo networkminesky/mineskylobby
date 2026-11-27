@@ -1,0 +1,28 @@
+name: MineSkyLobby
+version: '${version}'
+main: net.mineskylobby.MineSkyLobby
+api-version: '26.3'
+folia-supported: true
+load: POSTWORLD
+
+commands:
+  mineskylobby:
+
+permissions:
+  mineskylobby.admin:
+    description: Permite recarregar a configuração do plugin
+    default: op
+  mineskylobby.chat.bypass:
+    description: Ignora o antiflood e o bloqueio de chat desativado
+    default: op
+  mineskylobby.chat.color:
+    description: Permite usar cores e MiniMessage no chat
+    default: op
+  mineskylobby.join.notify:
+    description: Exibe mensagem de entrada no lobby ao entrar
+    default: op
+  mineskylobby.join.gamemode.bypass:
+    default: op
+  mineskylobby.fly:
+    description: Ativa o fly automaticamente ao entrar no lobby
+    default: op

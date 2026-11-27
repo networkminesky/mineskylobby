@@ -1,0 +1,59 @@
+# Configuracao de MineSkyLobby
+join-notify: "&8[<#b3ffae>+</#b3ffae>&8] &f%luckperms_prefix%%player_name% <#b3ffae>entrou no lobby!</#b3ffae>"
+chat:
+  enabled: true
+  disabled-message: "<red>O chat está desativado no momento."
+  # Placeholders disponíveis: <message> (ou %message%), %player_name%, %player_uuid%, <head:%player_uuid%> e qualquer placeholder do PlaceholderAPI
+  formattion: "<head:%player_uuid%> %luckperms_prefix%%player_name%<dark_gray>:</dark_gray> <white><message></white>"
+  antiflood:
+    enabled: true
+    max-messages: 2
+    window-ms: 2000
+    wait-message: "<red>Aguarde um pouco antes de enviar outra mensagem."
+
+selector:
+  connecting-message: "<#b3ffae><bold>MineSky</bold></#b3ffae> <dark_gray>|</dark_gray> <gray>Conectando ao servidor <server><gray>...</gray>"
+  compass:
+    enabled: true
+    slot: 4
+    material: COMPASS
+    lock-in-inventory: true
+    name: "<#b3ffae><bold>Selecionar Servidor</bold></#b3ffae> <gray>(Clique)</gray>"
+    lore:
+      - "<gray>Clique para escolher em qual"
+      - "<gray>servidor você deseja jogar!"
+  menu:
+    title: "<dark_gray>Escolha seu Servidor</dark_gray>"
+    size: 27
+    filler:
+      enabled: true
+      material: GRAY_STAINED_GLASS_PANE
+    servers:
+      semi-anarquia:
+        server: "anarquia"
+        version: "26.3"
+        slot: 11
+        material: TNT
+        name: "<#ff6b6b><bold>Semi Anarquia</bold></#ff6b6b>"
+        lore:
+          - "<gray>Versão: <white><version></white>"
+          - "<gray>Jogadores online: <#b3ffae><online></#b3ffae>"
+          - ""
+          - "<gray>Sobreviva com regras leves, faça alianças"
+          - "<gray>ou domine o servidor do seu jeito."
+          - ""
+          - "<yellow>Clique para conectar!"
+      survival:
+        server: "survival"
+        version: "26.1.2"
+        slot: 15
+        material: GRASS_BLOCK
+        name: "<#b3ffae><bold>Survival</bold></#b3ffae>"
+        lore:
+          - "<gray>Versão: <white><version></white>"
+          - "<gray>Jogadores online: <#b3ffae><online></#b3ffae>"
+          - ""
+          - "<gray>Construa sua base, explore o mundo"
+          - "<gray>e jogue com seus amigos."
+          - ""
+          - "<yellow>Clique para conectar!"

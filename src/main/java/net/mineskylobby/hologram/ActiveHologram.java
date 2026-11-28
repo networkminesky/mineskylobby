@@ -43,46 +43,59 @@ final class ActiveHologram {
         return interaction != null ? interaction.getUniqueId() : null;
     }
 
-    void spawn() {
+    boolean spawn() {
         Location base = definition.location();
         if (base == null || base.getWorld() == null) {
-            return;
+            return false;
         }
 
-        Location displayLoc = base.clone();
-        displayLoc.setYaw(definition.displayYaw());
-        displayLoc.setPitch(definition.displayPitch());
+        try {
+            Location displayLoc = base.clone();
+            displayLoc.setYaw(definition.displayYaw());
+            displayLoc.setPitch(definition.displayPitch());
 
-        display = switch (definition.type()) {
-            case ITEM -> spawnItemDisplay(displayLoc);
-            case BLOCK -> spawnBlockDisplay(displayLoc);
-        };
+            display = switch (definition.type()) {
+                case ITEM -> spawnItemDisplay(displayLoc);
+                case BLOCK -> spawnBlockDisplay(displayLoc);
+            };
 
-        if (display == null) {
-            return;
+            if (display == null || !display.isValid()) {
+                destroy();
+                return false;
+            }
+
+            tagEntity(display);
+            display.setPersistent(false);
+            display.setInvulnerable(true);
+
+            Location interactionLoc = base.clone().add(
+                    definition.interactionOffset().x,
+                    definition.interactionOffset().y,
+                    definition.interactionOffset().z
+            );
+            interaction = interactionLoc.getWorld().spawn(interactionLoc, Interaction.class, entity -> {
+                entity.setInteractionWidth(definition.interactionWidth());
+                entity.setInteractionHeight(definition.interactionHeight());
+                entity.setResponsive(true);
+            });
+            if (interaction == null || !interaction.isValid()) {
+                destroy();
+                return false;
+            }
+
+            tagEntity(interaction);
+            interaction.setPersistent(false);
+            interaction.setInvulnerable(true);
+
+            applyTransformationInstant(0f);
+            applyInterpolationSettings(display);
+            startAnimation();
+            return true;
+        } catch (Exception ex) {
+            plugin.getLogger().fine("Excecao ao spawnar holograma '" + definition.id() + "': " + ex.getMessage());
+            destroy();
+            return false;
         }
-
-        tagEntity(display);
-        display.setPersistent(false);
-        display.setInvulnerable(true);
-
-        Location interactionLoc = base.clone().add(
-                definition.interactionOffset().x,
-                definition.interactionOffset().y,
-                definition.interactionOffset().z
-        );
-        interaction = interactionLoc.getWorld().spawn(interactionLoc, Interaction.class, entity -> {
-            entity.setInteractionWidth(definition.interactionWidth());
-            entity.setInteractionHeight(definition.interactionHeight());
-            entity.setResponsive(true);
-        });
-        tagEntity(interaction);
-        interaction.setPersistent(false);
-        interaction.setInvulnerable(true);
-
-        applyTransformationInstant(0f);
-        applyInterpolationSettings(display);
-        startAnimation();
     }
 
     void destroy() {

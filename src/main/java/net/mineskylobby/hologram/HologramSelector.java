@@ -4,6 +4,7 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import me.clip.placeholderapi.PlaceholderAPI;
 import net.mineskylobby.MineSkyLobby;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -21,6 +22,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.persistence.PersistentDataType;
 import org.joml.Vector3f;
 
@@ -39,12 +41,15 @@ public class HologramSelector implements Listener {
 
     private static final double PURGE_RADIUS = 10.0;
     private static final long HEALTH_CHECK_INTERVAL = 100L;
+    private static final long FAILURE_LOG_COOLDOWN_MS = 60_000L;
 
     private final MineSkyLobby plugin;
     private final NamespacedKey hologramIdKey;
     private final Map<String, ActiveHologram> activeHolograms = new ConcurrentHashMap<>();
     private final Map<String, HologramDefinition> definitions = new ConcurrentHashMap<>();
     private final Set<String> respawnLocks = ConcurrentHashMap.newKeySet();
+    private final Set<String> forceLoadedChunks = ConcurrentHashMap.newKeySet();
+    private final Map<String, Long> lastFailureLog = new ConcurrentHashMap<>();
 
     private File hologramFile;
     private FileConfiguration hologramConfig;
@@ -79,9 +84,11 @@ public class HologramSelector implements Listener {
     public void shutdown() {
         stopHealthTask();
         for (HologramDefinition def : new ArrayList<>(definitions.values())) {
+            releaseChunkLoad(def);
             destroyAtRegion(def);
         }
         activeHolograms.clear();
+        forceLoadedChunks.clear();
     }
 
     public void save() {
@@ -138,9 +145,11 @@ public class HologramSelector implements Listener {
         }
 
         activeHolograms.remove(key);
+        releaseChunkLoad(def);
         purgeAtRegion(def);
         hologramConfig.set("holograms." + key, null);
         save();
+        lastFailureLog.remove(key);
         return true;
     }
 
@@ -148,6 +157,11 @@ public class HologramSelector implements Listener {
         String key = normalizeId(updated.id());
         if (!definitions.containsKey(key)) {
             return false;
+        }
+
+        HologramDefinition previous = definitions.get(key);
+        if (previous != null && !sameChunk(previous, updated)) {
+            releaseChunkLoad(previous);
         }
 
         definitions.put(key, updated);
@@ -192,15 +206,39 @@ public class HologramSelector implements Listener {
         }
     }
 
+    private void bootstrapMissingHolograms() {
+        for (HologramDefinition def : definitions.values()) {
+            ActiveHologram active = activeHolograms.get(def.id());
+            if (active == null || !active.isHealthy()) {
+                respawnAtomic(def);
+            }
+        }
+    }
+
     private void startHealthTask() {
         stopHealthTask();
         healthTask = Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, task -> {
+            if (definitions.isEmpty()) {
+                return;
+            }
+
             for (HologramDefinition def : definitions.values()) {
                 ActiveHologram active = activeHolograms.get(def.id());
-                if (active == null || !active.isHealthy()) {
-                    activeHolograms.remove(def.id());
-                    respawnAtomic(def);
+
+                if (active != null && active.isHealthy()) {
+                    continue;
                 }
+
+                if (respawnLocks.contains(def.id())) {
+                    continue;
+                }
+
+                if (!prepareChunk(def)) {
+                    continue;
+                }
+
+                activeHolograms.remove(def.id());
+                respawnAtomic(def);
             }
         }, HEALTH_CHECK_INTERVAL, HEALTH_CHECK_INTERVAL);
     }
@@ -210,6 +248,14 @@ public class HologramSelector implements Listener {
             healthTask.cancel();
             healthTask = null;
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        if (definitions.isEmpty()) {
+            return;
+        }
+        event.getPlayer().getScheduler().runDelayed(plugin, task -> bootstrapMissingHolograms(), null, 40L);
     }
 
     /**
@@ -225,8 +271,17 @@ public class HologramSelector implements Listener {
             return;
         }
 
+        if (!prepareChunk(def)) {
+            respawnLocks.remove(def.id());
+            return;
+        }
+
         Bukkit.getRegionScheduler().run(plugin, loc, task -> {
             try {
+                if (!isChunkReady(loc)) {
+                    return;
+                }
+
                 ActiveHologram existing = activeHolograms.remove(def.id());
                 if (existing != null) {
                     existing.destroy();
@@ -234,17 +289,110 @@ public class HologramSelector implements Listener {
                 purgeOrphans(def.id(), loc);
 
                 ActiveHologram active = new ActiveHologram(plugin, hologramIdKey, def);
-                active.spawn();
-                if (active.isHealthy()) {
+                if (active.spawn()) {
                     activeHolograms.put(def.id(), active);
+                    lastFailureLog.remove(def.id());
                 } else {
-                    active.destroy();
-                    plugin.getLogger().warning("Falha ao criar holograma '" + def.id() + "'.");
+                    logSpawnFailureOnce(def.id());
                 }
             } finally {
                 respawnLocks.remove(def.id());
             }
         });
+    }
+
+    private boolean prepareChunk(HologramDefinition def) {
+        Location loc = def.location();
+        if (loc == null || loc.getWorld() == null) {
+            return false;
+        }
+
+        World world = loc.getWorld();
+        int chunkX = loc.getBlockX() >> 4;
+        int chunkZ = loc.getBlockZ() >> 4;
+
+        if (!world.isChunkLoaded(chunkX, chunkZ)) {
+            world.loadChunk(chunkX, chunkZ, true);
+        }
+
+        String chunkKey = chunkKey(world, chunkX, chunkZ);
+        if (!forceLoadedChunks.contains(chunkKey)) {
+            world.setChunkForceLoaded(chunkX, chunkZ, true);
+            forceLoadedChunks.add(chunkKey);
+        }
+
+        return world.isChunkLoaded(chunkX, chunkZ);
+    }
+
+    private void releaseChunkLoad(HologramDefinition def) {
+        Location loc = def.location();
+        if (loc == null || loc.getWorld() == null) {
+            return;
+        }
+
+        World world = loc.getWorld();
+        int chunkX = loc.getBlockX() >> 4;
+        int chunkZ = loc.getBlockZ() >> 4;
+        String chunkKey = chunkKey(world, chunkX, chunkZ);
+
+        if (!forceLoadedChunks.remove(chunkKey)) {
+            return;
+        }
+
+        boolean stillNeeded = definitions.values().stream()
+                .anyMatch(other -> other != def && sameChunk(other, world, chunkX, chunkZ));
+
+        if (!stillNeeded) {
+            world.setChunkForceLoaded(chunkX, chunkZ, false);
+        }
+    }
+
+    private static boolean sameChunk(HologramDefinition a, HologramDefinition b) {
+        Location locA = a.location();
+        Location locB = b.location();
+        if (locA == null || locB == null || locA.getWorld() == null || locB.getWorld() == null) {
+            return false;
+        }
+        return locA.getWorld().equals(locB.getWorld())
+                && (locA.getBlockX() >> 4) == (locB.getBlockX() >> 4)
+                && (locA.getBlockZ() >> 4) == (locB.getBlockZ() >> 4);
+    }
+
+    private static boolean sameChunk(HologramDefinition def, World world, int chunkX, int chunkZ) {
+        Location loc = def.location();
+        if (loc == null || loc.getWorld() == null || world == null) {
+            return false;
+        }
+        return loc.getWorld().equals(world)
+                && (loc.getBlockX() >> 4) == chunkX
+                && (loc.getBlockZ() >> 4) == chunkZ;
+    }
+
+    private static boolean isChunkReady(Location loc) {
+        World world = loc.getWorld();
+        if (world == null) {
+            return false;
+        }
+        Chunk chunk = world.getChunkAt(loc);
+        return chunk.isLoaded();
+    }
+
+    private static String chunkKey(World world, int chunkX, int chunkZ) {
+        return world.getUID() + ":" + chunkX + ":" + chunkZ;
+    }
+
+    private void logSpawnFailureOnce(String id) {
+        long now = System.currentTimeMillis();
+        Long last = lastFailureLog.get(id);
+        if (last != null && now - last < FAILURE_LOG_COOLDOWN_MS) {
+            return;
+        }
+        lastFailureLog.put(id, now);
+        plugin.getLogger().warning(
+                "Falha ao criar holograma '" + id + "'. "
+                        + "Verifique se o mundo/chunk existe e se a localizacao esta correta. "
+                        + "Nova tentativa em silencio por 60s."
+        );
     }
 
     private void destroyAtRegion(HologramDefinition def) {
@@ -273,7 +421,7 @@ public class HologramSelector implements Listener {
 
     private void purgeOrphans(String id, Location center) {
         World world = center.getWorld();
-        if (world == null) {
+        if (world == null || !isChunkReady(center)) {
             return;
         }
 

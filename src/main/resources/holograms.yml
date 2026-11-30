@@ -1,4 +1,7 @@
 # HologramSelector - hologramas interativos com Display + Interaction
+# hover: efeito ao mirar na hitbox de clique (por jogador, requer PacketEvents)
+#   reach: 0 = usa atributo vanilla ENTITY_INTERACTION_RANGE; >0 fixa um alcance para todos
+#   extra-reach: somado ao alcance vanilla (util com interactions grandes)
 # Tipos: item | block
 # Animacoes: none, float, float2, float3, spin, pulse, sway, bounce, orbit, wiggle
 # float  = flutuacao com inclinacao suave
@@ -9,6 +12,14 @@
 # Comandos: use %player% ou <player> para o nome do jogador
 #           prefixe com [console] ou ! para executar como console
 #           separe multiplos comandos com ;
+
+hover:
+  enabled: true
+  glow: true
+  scale-multiplier: 1.08
+  scan-period: 2
+  extra-reach: 0.5
+  reach: 0
 
 holograms:
   survival:

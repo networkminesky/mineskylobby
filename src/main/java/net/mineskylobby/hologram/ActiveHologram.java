@@ -43,6 +43,18 @@ final class ActiveHologram {
         return interaction != null ? interaction.getUniqueId() : null;
     }
 
+    Display display() {
+        return display;
+    }
+
+    Interaction interaction() {
+        return interaction;
+    }
+
+    int displayEntityId() {
+        return display != null ? display.getEntityId() : -1;
+    }
+
     boolean spawn() {
         Location base = definition.location();
         if (base == null || base.getWorld() == null) {

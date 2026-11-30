@@ -54,6 +54,8 @@ public class HologramSelector implements Listener {
     private File hologramFile;
     private FileConfiguration hologramConfig;
     private ScheduledTask healthTask;
+    private HologramHoverEffects hoverEffects;
+    private HologramHoverSettings hoverSettings = HologramHoverSettings.defaults();
 
     public HologramSelector(MineSkyLobby plugin) {
         this.plugin = plugin;
@@ -62,6 +64,7 @@ public class HologramSelector implements Listener {
         loadDefinitions();
         bootstrapHolograms();
         startHealthTask();
+        initHoverEffects();
     }
 
     public Collection<String> getHologramIds() {
@@ -79,10 +82,15 @@ public class HologramSelector implements Listener {
         loadDefinitions();
         bootstrapHolograms();
         startHealthTask();
+        initHoverEffects();
     }
 
     public void shutdown() {
         stopHealthTask();
+        if (hoverEffects != null) {
+            hoverEffects.disable();
+            hoverEffects = null;
+        }
         for (HologramDefinition def : new ArrayList<>(definitions.values())) {
             releaseChunkLoad(def);
             destroyAtRegion(def);
@@ -177,6 +185,15 @@ public class HologramSelector implements Listener {
             plugin.saveResource("holograms.yml", false);
         }
         hologramConfig = YamlConfiguration.loadConfiguration(hologramFile);
+        hoverSettings = HologramHoverSettings.fromConfig(hologramConfig);
+    }
+
+    HologramHoverSettings hoverSettings() {
+        return hoverSettings;
+    }
+
+    Collection<ActiveHologram> activeHolograms() {
+        return Collections.unmodifiableCollection(activeHolograms.values());
     }
 
     private void loadDefinitions() {
@@ -484,12 +501,42 @@ public class HologramSelector implements Listener {
         executeCommands(player, def.leftClickCommands());
     }
 
+    boolean isHologramInteraction(Entity entity) {
+        return resolveDefinition(entity) != null;
+    }
+
+    ActiveHologram findActiveHologram(Entity interaction) {
+        HologramDefinition def = resolveDefinition(interaction);
+        if (def == null) {
+            return null;
+        }
+        return activeHolograms.get(def.id());
+    }
+
     private HologramDefinition resolveDefinition(Entity entity) {
         String id = entity.getPersistentDataContainer().get(hologramIdKey, PersistentDataType.STRING);
         if (id == null) {
             return null;
         }
         return definitions.get(id.toLowerCase(Locale.ROOT));
+    }
+
+    private void initHoverEffects() {
+        if (hoverEffects != null) {
+            hoverEffects.disable();
+            hoverEffects = null;
+        }
+        if (!hoverSettings.enabled()) {
+            return;
+        }
+        if (!Bukkit.getPluginManager().isPluginEnabled("packetevents")) {
+            plugin.getLogger().warning(
+                    "PacketEvents nao encontrado — efeito de hover (glow + scale) dos hologramas desabilitado."
+            );
+            return;
+        }
+        hoverEffects = new HologramHoverEffects(plugin, this);
+        hoverEffects.enable();
     }
 
     private void executeCommands(Player player, List<String> commands) {

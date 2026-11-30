@@ -5,6 +5,9 @@ api-version: '26.3'
 folia-supported: true
 load: POSTWORLD
 
+softdepend:
+  - packetevents
+
 commands:
   mineskylobby:
 

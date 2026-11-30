@@ -16,13 +16,24 @@ final class HologramTransforms {
     }
 
     /**
-     * Ponto central do modelo em espaco local do display (cubo 0-1 para blocos).
-     * Rotacoes nativas do display ocorrem em torno de (0,0,0) — o canto — por isso
-     * compensamos com T = pivot - L*S*R*pivot para girar em torno do centro.
+     * Ponto em torno do qual compensamos rotacao/escala da animacao.
+     * BlockDisplay: modelo no canto (0,0,0) do cubo 0-1 — compensamos com o centro (0.5,0.5,0.5).
+     * ItemDisplay: pivot nativo ja e o centro do item — nao compensar.
      */
     static Vector3f modelPivot(HologramDefinition.DisplayType type) {
         return switch (type) {
             case BLOCK -> new Vector3f(0.5f, 0.5f, 0.5f);
+            case ITEM -> new Vector3f(0f, 0f, 0f);
+        };
+    }
+
+    /**
+     * Deslocamento intrinseco para a mesma location/display-offset do config coincidirem com block.
+     * BlockDisplay ancora no canto inferior; ItemDisplay ancora no centro do modelo.
+     */
+    static Vector3f typeOriginOffset(HologramDefinition.DisplayType type) {
+        return switch (type) {
+            case BLOCK -> new Vector3f(0f, 0f, 0f);
             case ITEM -> new Vector3f(0.5f, 0.5f, 0.5f);
         };
     }
@@ -45,6 +56,7 @@ final class HologramTransforms {
 
         Vector3f translation = new Vector3f(pivot)
                 .sub(rotatedPivot)
+                .add(typeOriginOffset(definition.type()))
                 .add(definition.displayOffset())
                 .add(bob);
 

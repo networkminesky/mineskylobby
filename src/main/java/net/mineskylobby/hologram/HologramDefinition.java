@@ -46,8 +46,7 @@ public record HologramDefinition(
     /** Offset extra apos compensacao de pivot (altura, ajuste fino). Nao use para centralizar. */
     public static Vector3f defaultDisplayOffset(DisplayType type) {
         return switch (type) {
-            case BLOCK -> new Vector3f(0f, 0.25f, 0f);
-            case ITEM -> new Vector3f(0f, 0.15f, 0f);
+            case BLOCK, ITEM -> new Vector3f(0f, 0.25f, 0f);
         };
     }
 
